@@ -1164,10 +1164,8 @@
 
         // Firestore State
         let db = null;
-        let authUser = null;
         let useFirestore = false;
         let fsApi = null;
-        const appId = typeof __app_id !== 'undefined' ? __app_id : 'diar-salem-staff';
 
         /* ==================== 3. DATE HELPERS ==================== */
         function startOfDay(d) {
@@ -1203,6 +1201,7 @@
         /* ==================== 4. ROLE HELPERS & MIGRATION ==================== */
         function normalizeRole(role) {
             if (role === 'Supervisor') return 'Social Media';
+            if (role === 'social_media') return 'Social Media';
             if (role === 'Manager' || role === 'Social Media' || role === 'Agent') return role;
             return 'Agent';
         }
@@ -1210,6 +1209,9 @@
             if (!user) return false;
             const r = normalizeRole(user.role);
             return r === 'Manager' || r === 'Social Media';
+        }
+        function isSocialMediaUser(user) {
+            return !!user && user.role === 'social_media';
         }
         function getRoleLabel(role) {
             const r = normalizeRole(role);
@@ -1449,156 +1451,132 @@
 
         async function initDataLayer() {
             const syncText = document.getElementById('syncText');
-            if (typeof __firebase_config !== 'undefined' && __firebase_config) {
-                try {
-                    const [appMod, authMod, fsMod] = await Promise.all([
-                        import("https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js"),
-                        import("https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js"),
-                        import("https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js")
-                    ]);
-                    fsApi = fsMod;
-                    const app = appMod.initializeApp(JSON.parse(__firebase_config));
-                    const auth = authMod.getAuth(app);
-                    db = fsMod.getFirestore(app);
-                    useFirestore = true;
+            const firebaseConfig = {
+                apiKey: "AIzaSyBy1drBErbvP-xn9X8Vm5XjG4Q4RI6UJKY",
+                authDomain: "diar-salem.firebaseapp.com",
+                projectId: "diar-salem",
+                storageBucket: "diar-salem.firebasestorage.app",
+                messagingSenderId: "1078656967214",
+                appId: "1:1078656967214:web:6786df24fa27ccd307f5bf",
+                measurementId: "G-9P2E75C5JP"
+            };
+            const reportFirestoreError = (err) => {
+                console.error('Firestore operation failed:', err);
+                if (syncText) syncText.textContent = err.message || 'Firestore sync failed';
+                showToast(err.message || 'Firestore sync failed', true);
+            };
 
-                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                        await authMod.signInWithCustomToken(auth, __initial_auth_token);
-                    } else {
-                        await authMod.signInAnonymously(auth);
-                    }
+            try {
+                const [appMod, firestoreMod] = await Promise.all([
+                    import("https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js"),
+                    import("https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js")
+                ]);
+                fsApi = firestoreMod;
+                const app = appMod.initializeApp(firebaseConfig);
+                db = firestoreMod.getFirestore(app);
+                useFirestore = true;
+                if (syncText) syncText.textContent = T[currentLang].sync_live;
 
-                    authMod.onAuthStateChanged(auth, async (user) => {
-                        if (!user) return;
-                        authUser = user;
-                        if (syncText) syncText.textContent = T[currentLang].sync_live;
+                const staffCol = fsApi.collection(db, 'staff');
+                const bookingsCol = fsApi.collection(db, 'bookings');
+                const feedbackCol = fsApi.collection(db, 'feedback');
 
-                        const staffCol = fsApi.collection(db, 'artifacts', appId, 'public', 'data', 'staff_members');
-                        const bookingsCol = fsApi.collection(db, 'artifacts', appId, 'public', 'data', 'staff_bookings');
-                        const feedbackCol = fsApi.collection(db, 'artifacts', appId, 'public', 'data', 'staff_feedback');
-
-                        const fallbackToLocal = () => {
-                            if (!useFirestore) return;
-                            useFirestore = false;
-                            if (syncText) syncText.textContent = T[currentLang].sync_local;
-                            loadLocalState();
-                            renderLoginAccounts();
-                            renderAll();
-                        };
-
-                        fsApi.onSnapshot(staffCol, async (snap) => {
-                            try {
-                                if (snap.empty) {
-                                    for (const m of getDefaultStaff()) {
-                                        await fsApi.setDoc(fsApi.doc(staffCol, m.id), m);
-                                    }
-                                    return;
-                                }
-                                staffMembers = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-                                let needsSeedDorra = !staffMembers.some(m => m.id === 'staff-dorra' || m.name.toLowerCase() === 'dorra');
-                                for (const m of staffMembers) {
-                                    if (m.role === 'Supervisor') {
-                                        m.role = 'Social Media';
-                                        await fsApi.updateDoc(fsApi.doc(staffCol, m.id), { role: 'Social Media' });
-                                    }
-                                }
-                                if (needsSeedDorra) {
-                                    await fsApi.setDoc(fsApi.doc(staffCol, 'staff-dorra'), { id: 'staff-dorra', name: 'Dorra', role: 'Social Media', pin: '' });
-                                    return;
-                                }
-                                if (currentUser) {
-                                    const updated = staffMembers.find(m => m.id === currentUser.id);
-                                    if (updated) currentUser = updated;
-                                }
-                                renderLoginAccounts();
-                                renderAll();
-                            } catch (err) {
-                                fallbackToLocal();
+                fsApi.onSnapshot(staffCol, async (snap) => {
+                    if (snap.empty) {
+                        try {
+                            for (const m of getDefaultStaff()) {
+                                await fsApi.setDoc(fsApi.doc(staffCol, m.id), m);
                             }
-                        }, fallbackToLocal);
+                        } catch (err) {
+                            reportFirestoreError(err);
+                        }
+                        return;
+                    }
+                    staffMembers = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                    const needsSeedDorra = !staffMembers.some(m => m.id === 'staff-dorra' || m.name.toLowerCase() === 'dorra');
+                    for (const m of staffMembers) {
+                        if (m.role === 'Supervisor') {
+                            m.role = 'Social Media';
+                            try {
+                                await fsApi.updateDoc(fsApi.doc(staffCol, m.id), { role: 'Social Media' });
+                            } catch (err) {
+                                reportFirestoreError(err);
+                            }
+                        }
+                    }
+                    if (needsSeedDorra) {
+                        try {
+                            await fsApi.setDoc(fsApi.doc(staffCol, 'staff-dorra'), { id: 'staff-dorra', name: 'Dorra', role: 'Social Media', pin: '' });
+                        } catch (err) {
+                            reportFirestoreError(err);
+                        }
+                        return;
+                    }
+                    if (currentUser) {
+                        const updated = staffMembers.find(m => m.id === currentUser.id);
+                        if (updated) currentUser = { ...updated, role: normalizeRole(updated.role) === 'Social Media' ? 'social_media' : updated.role };
+                    }
+                    renderLoginAccounts();
+                    renderAll();
+                }, reportFirestoreError);
 
-                        fsApi.onSnapshot(bookingsCol, (snap) => {
-                            bookings = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-                            bookings.sort((a, b) => (a.checkIn || '').localeCompare(b.checkIn || ''));
-                            renderAll();
-                        }, fallbackToLocal);
+                fsApi.onSnapshot(bookingsCol, (snap) => {
+                    bookings = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                    bookings.sort((a, b) => (a.checkIn || '').localeCompare(b.checkIn || ''));
+                    renderAll();
+                }, reportFirestoreError);
 
-                        fsApi.onSnapshot(feedbackCol, (snap) => {
-                            feedbacks = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-                            feedbacks.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-                            renderAll();
-                        }, fallbackToLocal);
-                    });
-                    return;
-                } catch (e) {
-                    useFirestore = false;
-                }
-            }
-
-            // Fallback to LocalStorage
-            if (syncText) syncText.textContent = T[currentLang].sync_local;
-            loadLocalState();
-            renderLoginAccounts();
-            renderAll();
-        }
-
-        async function saveNewStaff(name, pin) {
-            const member = { id: 'staff-' + Date.now(), name, role: 'Agent', pin };
-            if (useFirestore && db && authUser && fsApi) {
-                await fsApi.setDoc(fsApi.doc(db, 'artifacts', appId, 'public', 'data', 'staff_members', member.id), member);
-            } else {
-                staffMembers.push(member);
-                persistLocalState();
-            }
-            return member;
-        }
-
-        async function updateStaffMember(memberId, patch) {
-            if (useFirestore && db && authUser && fsApi) {
-                await fsApi.updateDoc(fsApi.doc(db, 'artifacts', appId, 'public', 'data', 'staff_members', memberId), patch);
-            } else {
-                const m = staffMembers.find(x => x.id === memberId);
-                if (m) Object.assign(m, patch);
-                persistLocalState();
+                fsApi.onSnapshot(feedbackCol, (snap) => {
+                    feedbacks = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                    feedbacks.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+                    renderAll();
+                }, reportFirestoreError);
+            } catch (err) {
+                useFirestore = false;
+                reportFirestoreError(err);
+                loadLocalState();
                 renderLoginAccounts();
                 renderAll();
             }
         }
 
+        async function saveNewStaff(name, pin) {
+            const member = { id: 'staff-' + Date.now(), name, role: 'Agent', pin };
+            if (!db || !fsApi) throw new Error('Firestore is not available.');
+            await fsApi.setDoc(fsApi.doc(db, 'staff', member.id), member);
+            return member;
+        }
+
+        async function updateStaffMember(memberId, patch) {
+            if (!db || !fsApi) throw new Error('Firestore is not available.');
+            await fsApi.updateDoc(fsApi.doc(db, 'staff', memberId), patch);
+        }
+
         async function saveNewBooking(payload) {
-            if (useFirestore && db && authUser && fsApi) {
-                await fsApi.addDoc(fsApi.collection(db, 'artifacts', appId, 'public', 'data', 'staff_bookings'), payload);
-            } else {
-                bookings.push({ id: 'bk-' + Date.now(), ...payload });
-                bookings.sort((a, b) => a.checkIn.localeCompare(b.checkIn));
-                persistLocalState();
-                renderAll();
-            }
+            if (!db || !fsApi) throw new Error('Firestore is not available.');
+            await fsApi.addDoc(fsApi.collection(db, 'bookings'), payload);
         }
 
         async function updateBookingById(bookingId, patch) {
-            if (useFirestore && db && authUser && fsApi) {
-                await fsApi.updateDoc(fsApi.doc(db, 'artifacts', appId, 'public', 'data', 'staff_bookings', bookingId), patch);
-            } else {
-                const b = bookings.find(x => x.id === bookingId);
-                if (b) Object.assign(b, patch);
-                bookings.sort((a, b2) => a.checkIn.localeCompare(b2.checkIn));
-                persistLocalState();
-                renderAll();
+            const existing = bookings.find(b => b.id === bookingId);
+            if (existing && existing.status === 'web_request') {
+                if (!currentUser) return;
+                if (currentUser.role !== "social_media") return;
             }
+            if (!db || !fsApi) throw new Error('Firestore is not available.');
+            await fsApi.updateDoc(fsApi.doc(db, 'bookings', bookingId), patch);
         }
 
         async function deleteBookingById(bookingId) {
-            if (useFirestore && db && authUser && fsApi) {
-                await fsApi.deleteDoc(fsApi.doc(db, 'artifacts', appId, 'public', 'data', 'staff_bookings', bookingId));
-            } else {
-                bookings = bookings.filter(b => b.id !== bookingId);
-                persistLocalState();
-                renderAll();
-            }
+            const target = bookings.find(b => b.id === bookingId);
+            if (target && target.status === 'web_request') return;
+            if (!db || !fsApi) throw new Error('Firestore is not available.');
+            await fsApi.deleteDoc(fsApi.doc(db, 'bookings', bookingId));
         }
 
         async function confirmBookingWithVilla(bookingId, villa, note) {
+            const target = bookings.find(b => b.id === bookingId);
+            if (target && target.status === 'web_request') return;
             const patch = {
                 status: 'confirmed',
                 assignedVilla: villa,
@@ -1606,20 +1584,15 @@
                 confirmedAt: Date.now(),
                 confirmedBy: currentUser ? currentUser.name : 'Staff'
             };
-            if (useFirestore && db && authUser && fsApi) {
-                await fsApi.updateDoc(fsApi.doc(db, 'artifacts', appId, 'public', 'data', 'staff_bookings', bookingId), patch);
-            } else {
-                const b = bookings.find(x => x.id === bookingId);
-                if (b) Object.assign(b, patch);
-                persistLocalState();
-                renderAll();
-            }
+            if (!db || !fsApi) throw new Error('Firestore is not available.');
+            await fsApi.updateDoc(fsApi.doc(db, 'bookings', bookingId), patch);
         }
 
         async function approveWebRequest(bookingId) {
-            if (!isSocialOrManager(currentUser)) return;
+            if (!currentUser) return;
+            if (currentUser.role !== "social_media") return;
             const target = bookings.find(b => b.id === bookingId);
-            if (!target) return;
+            if (!target || target.status !== 'web_request') return;
 
             const simulated = bookings.map(b => b.id === bookingId ? { ...b, status: 'pending' } : b);
             if (!canPackAllBookings(simulated)) {
@@ -1629,40 +1602,25 @@
 
             const patch = {
                 status: 'pending',
-                verifiedBy: currentUser.name,
-                verifiedAt: Date.now()
+                confirmedBy: currentUser.name,
+                confirmedAt: new Date().toISOString()
             };
-            if (useFirestore && db && authUser && fsApi) {
-                await fsApi.updateDoc(fsApi.doc(db, 'artifacts', appId, 'public', 'data', 'staff_bookings', bookingId), patch);
-            } else {
-                Object.assign(target, patch);
-                persistLocalState();
-                renderAll();
-            }
+            if (!db || !fsApi) throw new Error('Firestore is not available.');
+            await fsApi.updateDoc(fsApi.doc(db, 'bookings', bookingId), patch);
             showToast(T[currentLang].web_approved_toast);
         }
 
         async function saveNewFeedback(payload) {
-            if (useFirestore && db && authUser && fsApi) {
-                await fsApi.addDoc(fsApi.collection(db, 'artifacts', appId, 'public', 'data', 'staff_feedback'), payload);
-            } else {
-                feedbacks.unshift({ id: 'fb-' + Date.now(), ...payload });
-                persistLocalState();
-                renderAll();
-            }
+            if (!db || !fsApi) throw new Error('Firestore is not available.');
+            await fsApi.addDoc(fsApi.collection(db, 'feedback'), payload);
         }
 
         async function toggleFeedbackStatus(fbId) {
             const f = feedbacks.find(x => x.id === fbId);
             if (!f) return;
             const next = f.status === 'resolved' ? 'open' : 'resolved';
-            if (useFirestore && db && authUser && fsApi) {
-                await fsApi.updateDoc(fsApi.doc(db, 'artifacts', appId, 'public', 'data', 'staff_feedback', fbId), { status: next });
-            } else {
-                f.status = next;
-                persistLocalState();
-                renderAll();
-            }
+            if (!db || !fsApi) throw new Error('Firestore is not available.');
+            await fsApi.updateDoc(fsApi.doc(db, 'feedback', fbId), { status: next });
         }
 
         /* ==================== 7. LOGIN & IPHONE 4-DIGIT PIN PAD ==================== */
@@ -1764,53 +1722,57 @@
             if (pinBuffer.length < 4) return;
 
             setTimeout(async () => {
-                if (pinMode === 'verify') {
-                    if (pinTargetMember && pinBuffer === pinTargetMember.pin) {
-                        completeLogin(pinTargetMember);
-                    } else {
-                        triggerPinError(T[currentLang].pin_wrong);
+                try {
+                    if (pinMode === 'verify') {
+                        if (pinTargetMember && pinBuffer === pinTargetMember.pin) {
+                            completeLogin(pinTargetMember);
+                        } else {
+                            triggerPinError(T[currentLang].pin_wrong);
+                        }
+                    } else if (pinMode === 'setup-first') {
+                        pinFirstEntry = pinBuffer;
+                        pinBuffer = '';
+                        pinMode = 'setup-confirm';
+                        document.getElementById('pinPromptText').textContent = T[currentLang].pin_confirm_new;
+                        updatePinDots();
+                    } else if (pinMode === 'setup-confirm') {
+                        if (pinBuffer === pinFirstEntry && pinTargetMember) {
+                            await updateStaffMember(pinTargetMember.id, { pin: pinBuffer });
+                            pinTargetMember.pin = pinBuffer;
+                            completeLogin(pinTargetMember);
+                        } else {
+                            pinMode = 'setup-first';
+                            pinFirstEntry = '';
+                            document.getElementById('pinPromptText').textContent = T[currentLang].pin_set_first;
+                            triggerPinError(T[currentLang].pin_mismatch);
+                        }
+                    } else if (pinMode === 'create-first') {
+                        pinFirstEntry = pinBuffer;
+                        pinBuffer = '';
+                        pinMode = 'create-confirm';
+                        document.getElementById('pinPromptText').textContent = T[currentLang].pin_confirm_new;
+                        updatePinDots();
+                    } else if (pinMode === 'create-confirm') {
+                        if (pinBuffer === pinFirstEntry) {
+                            const created = await saveNewStaff(pinPendingName, pinBuffer);
+                            document.getElementById('newStaffName').value = '';
+                            renderLoginAccounts();
+                            completeLogin(created);
+                        } else {
+                            pinMode = 'create-first';
+                            pinFirstEntry = '';
+                            document.getElementById('pinPromptText').textContent = T[currentLang].pin_set_first;
+                            triggerPinError(T[currentLang].pin_mismatch);
+                        }
                     }
-                } else if (pinMode === 'setup-first') {
-                    pinFirstEntry = pinBuffer;
-                    pinBuffer = '';
-                    pinMode = 'setup-confirm';
-                    document.getElementById('pinPromptText').textContent = T[currentLang].pin_confirm_new;
-                    updatePinDots();
-                } else if (pinMode === 'setup-confirm') {
-                    if (pinBuffer === pinFirstEntry && pinTargetMember) {
-                        await updateStaffMember(pinTargetMember.id, { pin: pinBuffer });
-                        pinTargetMember.pin = pinBuffer;
-                        completeLogin(pinTargetMember);
-                    } else {
-                        pinMode = 'setup-first';
-                        pinFirstEntry = '';
-                        document.getElementById('pinPromptText').textContent = T[currentLang].pin_set_first;
-                        triggerPinError(T[currentLang].pin_mismatch);
-                    }
-                } else if (pinMode === 'create-first') {
-                    pinFirstEntry = pinBuffer;
-                    pinBuffer = '';
-                    pinMode = 'create-confirm';
-                    document.getElementById('pinPromptText').textContent = T[currentLang].pin_confirm_new;
-                    updatePinDots();
-                } else if (pinMode === 'create-confirm') {
-                    if (pinBuffer === pinFirstEntry) {
-                        const created = await saveNewStaff(pinPendingName, pinBuffer);
-                        document.getElementById('newStaffName').value = '';
-                        renderLoginAccounts();
-                        completeLogin(created);
-                    } else {
-                        pinMode = 'create-first';
-                        pinFirstEntry = '';
-                        document.getElementById('pinPromptText').textContent = T[currentLang].pin_set_first;
-                        triggerPinError(T[currentLang].pin_mismatch);
-                    }
+                } catch (err) {
+                    reportActionError(err);
                 }
             }, 140);
         }
 
         function completeLogin(member) {
-            currentUser = member;
+            currentUser = { ...member, role: normalizeRole(member.role) === 'Social Media' ? 'social_media' : member.role };
             document.getElementById('userAvatar').textContent = member.name.charAt(0).toUpperCase();
             document.getElementById('userNameDisplay').textContent = member.name;
             document.getElementById('loginScreen').classList.add('hidden');
@@ -1825,7 +1787,7 @@
             const unlockedList = bookings.filter(b => isKeyUnlocked(b));
             const openFb = feedbacks.filter(f => f.status !== 'resolved').length;
             const opt = computeOrphanStats();
-            const canVerifyWeb = isSocialOrManager(currentUser);
+            const canVerifyWeb = isSocialMediaUser(currentUser);
 
             // Today's status for A1, A2, A3
             const todayStr = toYMD(new Date());
@@ -1924,7 +1886,7 @@
                 return;
             }
 
-            const canVerifyWeb = isSocialOrManager(currentUser);
+            const canVerifyWeb = isSocialMediaUser(currentUser);
             const plan = computeProvisionalPlan(bookings);
 
             container.innerHTML = '';
@@ -1962,28 +1924,33 @@
                 let rightAction = '';
                 if (isWebReq) {
                     const cleanDigits = (b.phone || '').replace(/[^\d+]/g, '');
-                    const contactBtn = b.contactMethod === 'email' && b.email
-                        ? `<a href="mailto:${b.email}?subject=Diar%20Salem%20-%20Confirmation" class="h-9 px-3 rounded-xl bg-white border border-sandDeep hover:border-cobalt text-cobalt text-xs font-semibold inline-flex items-center gap-1.5"><i class="fas fa-envelope"></i> Email</a>`
-                        : cleanDigits
+                    const contactButtons = [
+                        cleanDigits
                             ? `<a href="https://wa.me/${cleanDigits.replace(/^\+/, '')}" target="_blank" rel="noopener" class="h-9 px-3 rounded-xl bg-[#25D366]/12 border border-[#25D366]/35 hover:bg-[#25D366] text-[#128C7E] hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"><i class="fab fa-whatsapp"></i> WhatsApp</a>`
-                            : '';
+                            : '',
+                        b.email
+                            ? `<a href="mailto:${b.email}?subject=Diar%20Salem%20-%20Confirmation" class="h-9 px-3 rounded-xl bg-white border border-sandDeep hover:border-cobalt text-cobalt text-xs font-semibold inline-flex items-center gap-1.5"><i class="fas fa-envelope"></i> Email</a>`
+                            : ''
+                    ].join('');
                     if (canVerifyWeb) {
                         rightAction = `
                             <div class="flex flex-wrap items-center gap-2">
-                                ${contactBtn}
+                                ${contactButtons}
                                 <button type="button" data-approve-web="${b.id}" class="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors">
                                     <i class="fas fa-check"></i>
                                     <span>${T[currentLang].web_approve_btn}</span>
                                 </button>
                                 ${editBtn}
-                                ${deleteBtn}
                             </div>
                         `;
                     } else {
                         rightAction = `
-                            <span class="h-9 px-3 rounded-xl bg-sand border border-sandDeep text-muted text-xs font-medium inline-flex items-center gap-1.5">
-                                <i class="fas fa-hashtag text-[10px]"></i> ${T[currentLang].web_wait_social}
-                            </span>
+                            <div class="flex flex-wrap items-center gap-2">
+                                ${contactButtons}
+                                <span class="h-9 px-3 rounded-xl bg-sand border border-sandDeep text-muted text-xs font-medium inline-flex items-center gap-1.5">
+                                    <i class="fas fa-hashtag text-[10px]"></i> ${T[currentLang].web_wait_social}
+                                </span>
+                            </div>
                         `;
                     }
                 } else if (b.status === 'confirmed') {
@@ -2054,6 +2021,7 @@
                             <span><i class="fas ${b.staffId === 'website-agent' ? 'fa-globe text-cobalt' : 'fa-user text-muted/70'} me-1"></i>${b.staffName || 'Staff'}</span>
                             ${contactMeta}
                         </div>
+                        ${isWebReq ? `<div class="flex flex-wrap gap-x-3.5 gap-y-1 text-xs text-muted"><span>${T[currentLang].fld_guests}: ${b.guests || 4}</span><span>${b.contactMethod === 'email' ? 'Email' : 'WhatsApp'}</span>${b.arrivalTime ? `<span>${T[currentLang].fld_arrival_time}: ${b.arrivalTime}</span>` : ''}${Number(b.pricePerNight) > 0 ? `<span>${T[currentLang].fld_price_night}: ${b.pricePerNight} ${b.currency || 'DT'}</span>` : ''}${Number(b.depositPaid) > 0 ? `<span>${T[currentLang].fld_deposit}: ${b.depositPaid} ${b.currency || 'DT'}</span>` : ''}</div>` : ''}
                         ${b.notes ? `<p class="text-[11px] text-muted italic">"${b.notes}"</p>` : ''}
                         ${b.status === 'confirmed' && b.optimizationNote ? `<p class="text-[11px] text-emerald-700 font-medium">${b.optimizationNote}</p>` : ''}
                     </div>
@@ -2063,7 +2031,13 @@
             });
 
             container.querySelectorAll('[data-approve-web]').forEach(btn => {
-                btn.addEventListener('click', () => approveWebRequest(btn.getAttribute('data-approve-web')));
+                btn.addEventListener('click', async () => {
+                    try {
+                        await approveWebRequest(btn.getAttribute('data-approve-web'));
+                    } catch (err) {
+                        reportActionError(err);
+                    }
+                });
             });
             container.querySelectorAll('[data-key-bk]').forEach(btn => {
                 btn.addEventListener('click', () => openKeyConfirmModal(btn.getAttribute('data-key-bk')));
@@ -2079,8 +2053,12 @@
                     const id = btn.getAttribute('data-del-bk');
                     if (armedDeleteId === id) {
                         armedDeleteId = null;
-                        await deleteBookingById(id);
-                        showToast(T[currentLang].toast_deleted);
+                        try {
+                            await deleteBookingById(id);
+                            showToast(T[currentLang].toast_deleted);
+                        } catch (err) {
+                            reportActionError(err);
+                        }
                     } else {
                         armedDeleteId = id;
                         renderBookingsList();
@@ -2392,8 +2370,12 @@
                 btn.addEventListener('click', async () => {
                     const memberId = btn.getAttribute('data-set-role');
                     const newRole = btn.getAttribute('data-role-val');
-                    await updateStaffMember(memberId, { role: newRole });
-                    showToast(T[currentLang].toast_role_updated);
+                    try {
+                        await updateStaffMember(memberId, { role: newRole });
+                        showToast(T[currentLang].toast_role_updated);
+                    } catch (err) {
+                        reportActionError(err);
+                    }
                 });
             });
         }
@@ -2464,7 +2446,13 @@
             }).join('');
 
             list.querySelectorAll('[data-toggle-fb]').forEach(btn => {
-                btn.addEventListener('click', () => toggleFeedbackStatus(btn.getAttribute('data-toggle-fb')));
+                btn.addEventListener('click', async () => {
+                    try {
+                        await toggleFeedbackStatus(btn.getAttribute('data-toggle-fb'));
+                    } catch (err) {
+                        reportActionError(err);
+                    }
+                });
             });
         }
 
@@ -2510,6 +2498,10 @@
         function openEditBookingModal(bookingId) {
             const b = bookings.find(x => x.id === bookingId);
             if (!b) return;
+            if (b.status === 'web_request') {
+                if (!currentUser) return;
+                if (currentUser.role !== "social_media") return;
+            }
             editingBookingId = bookingId;
             document.getElementById('bookingModalTitle').textContent = T[currentLang].modal_edit_title;
             document.getElementById('bkSubmitBtn').textContent = T[currentLang].btn_update_rental;
@@ -2677,6 +2669,11 @@
             }, 3200);
         }
 
+        function reportActionError(err) {
+            console.error('Unable to save changes to Firestore:', err);
+            showToast(err.message || 'Unable to save changes. Please try again.', true);
+        }
+
         function updatePaymentSummary() {
             const inVal = document.getElementById('bkCheckIn').value;
             const outVal = document.getElementById('bkCheckOut').value;
@@ -2830,6 +2827,10 @@
             if (editingBookingId) {
                 const existing = bookings.find(b => b.id === editingBookingId);
                 if (!existing) return;
+                if (existing.status === 'web_request') {
+                    if (!currentUser) return;
+                    if (currentUser.role !== "social_media") return;
+                }
                 const others = bookings.filter(b => b.id !== editingBookingId);
                 const testStatus = existing.status === 'web_request' ? 'web_request' : 'pending';
 
@@ -2860,7 +2861,12 @@
                     }
                 }
 
-                await updateBookingById(editingBookingId, patch);
+                try {
+                    await updateBookingById(editingBookingId, patch);
+                } catch (err) {
+                    reportActionError(err);
+                    return;
+                }
                 editingBookingId = null;
                 e.target.reset();
                 closeModal('addBookingModal');
@@ -2897,7 +2903,12 @@
                 return;
             }
 
-            await saveNewBooking(payload);
+            try {
+                await saveNewBooking(payload);
+            } catch (err) {
+                reportActionError(err);
+                return;
+            }
             e.target.reset();
             closeModal('addBookingModal');
             showToast(T[currentLang].toast_added);
@@ -2912,7 +2923,12 @@
                 closeModal('keyModal');
                 return;
             }
-            await confirmBookingWithVilla(b.id, best.villa, best.reasonText);
+            try {
+                await confirmBookingWithVilla(b.id, best.villa, best.reasonText);
+            } catch (err) {
+                reportActionError(err);
+                return;
+            }
             document.getElementById('winningVillaLabel').textContent = best.villa;
             document.getElementById('winningReasonBox').innerHTML = `<p class="font-semibold text-cypress">${b.clientName}</p><p class="text-muted">${best.reasonText}</p>`;
             document.getElementById('keyStepConfirm').classList.add('hidden');
@@ -2985,17 +3001,22 @@
             const type = document.getElementById('fbType').value;
             const isClient = type === 'Feedback Client';
             const priority = isClient ? 'low' : ((document.querySelector('input[name="fbPriority"]:checked') || {}).value || 'medium');
-            await saveNewFeedback({
-                type,
-                villa: document.getElementById('fbVilla').value,
-                clientName: isClient ? document.getElementById('fbClientName').value.trim() : '',
-                rating: isClient ? Number(document.getElementById('fbRating').value) || 5 : 0,
-                priority,
-                message: document.getElementById('fbMessage').value.trim(),
-                author: currentUser ? currentUser.name : 'Staff',
-                status: isClient ? 'resolved' : 'open',
-                createdAt: Date.now()
-            });
+            try {
+                await saveNewFeedback({
+                    type,
+                    villa: document.getElementById('fbVilla').value,
+                    clientName: isClient ? document.getElementById('fbClientName').value.trim() : '',
+                    rating: isClient ? Number(document.getElementById('fbRating').value) || 5 : 0,
+                    priority,
+                    message: document.getElementById('fbMessage').value.trim(),
+                    author: currentUser ? currentUser.name : 'Staff',
+                    status: isClient ? 'resolved' : 'open',
+                    createdAt: Date.now()
+                });
+            } catch (err) {
+                reportActionError(err);
+                return;
+            }
             e.target.reset();
             closeModal('feedbackModal');
             showToast(T[currentLang].toast_fb_sent);
