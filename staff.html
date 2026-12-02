@@ -690,10 +690,6 @@
                                 <option value="2">2</option>
                                 <option value="3">3</option>
                                 <option value="4" selected>4</option>
-                                <option value="5">5</option>
-                                <option value="6">6</option>
-                                <option value="7">7</option>
-                                <option value="8">8</option>
                             </select>
                         </div>
                         <div class="min-w-0">
@@ -974,6 +970,7 @@
                 modal_add_title: 'Nouvelle location', sec_client: 'Informations client',
                 fld_client: 'Nom du client *', fld_phone: 'Téléphone / WhatsApp', fld_email: 'Email', fld_id_number: 'N° CIN / Passeport',
                 sec_stay: 'Séjour & Provenance', fld_checkin: 'Arrivée *', fld_checkout: 'Départ *', fld_quick_nights: 'Durée :', fld_guests: 'Voyageurs',
+                guest_limit_error: 'Chaque villa peut accueillir au maximum 4 voyageurs.',
                 sec_payment: 'Tarif & Paiement',
                 fld_arrival_time: "Heure d'arrivée", fld_source: 'Source',
                 fld_price_night: 'Prix / nuit', fld_deposit: 'Acompte payé', fld_pay_method: 'Paiement',
@@ -1045,6 +1042,7 @@
                 modal_add_title: 'New rental', sec_client: 'Client information',
                 fld_client: 'Client name *', fld_phone: 'Phone / WhatsApp', fld_email: 'Email', fld_id_number: 'ID / Passport No.',
                 sec_stay: 'Stay & Channel', fld_checkin: 'Check-in *', fld_checkout: 'Check-out *', fld_quick_nights: 'Length:', fld_guests: 'Guests',
+                guest_limit_error: 'Each villa can accommodate up to 4 guests.',
                 sec_payment: 'Rate & Payment',
                 fld_arrival_time: 'Arrival time', fld_source: 'Source',
                 fld_price_night: 'Price / night', fld_deposit: 'Deposit paid', fld_pay_method: 'Payment',
@@ -1116,6 +1114,7 @@
                 modal_add_title: 'حجز جديد', sec_client: 'معلومات العميل',
                 fld_client: 'اسم العميل *', fld_phone: 'الهاتف / واتساب', fld_email: 'البريد الإلكتروني', fld_id_number: 'رقم البطاقة / الجواز',
                 sec_stay: 'الإقامة والمصدر', fld_checkin: 'الوصول *', fld_checkout: 'المغادرة *', fld_quick_nights: 'المدة:', fld_guests: 'الضيوف',
+                guest_limit_error: 'يمكن لكل فيلا استيعاب 4 ضيوف كحد أقصى.',
                 sec_payment: 'السعر والدفع',
                 fld_arrival_time: 'وقت الوصول', fld_source: 'المصدر',
                 fld_price_night: 'السعر / ليلة', fld_deposit: 'التسبقة المدفوعة', fld_pay_method: 'طريقة الدفع',
@@ -1140,6 +1139,7 @@
 
         /* ==================== 2. STATE & CONSTANTS ==================== */
         const VILLAS = ['A1', 'A2', 'A3'];
+        const MAX_GUESTS = 4;
         const LOCAL_STORAGE_KEY = 'diar_salem_staff_state_v2';
         let currentLang = 'fr';
         let currentUser = null;
@@ -2814,7 +2814,11 @@
             const phone = document.getElementById('bkPhone').value.trim();
             const email = document.getElementById('bkEmail').value.trim();
             const idNumber = document.getElementById('bkIdNumber').value.trim();
-            const guests = Number(document.getElementById('bkGuests').value) || 4;
+            const guests = Number(document.getElementById('bkGuests').value);
+            if (!Number.isInteger(guests) || guests < 1 || guests > MAX_GUESTS) {
+                showToast(T[currentLang].guest_limit_error, true);
+                return;
+            }
             const arrivalTime = document.getElementById('bkArrivalTime').value || '14:00';
             const source = document.getElementById('bkSource').value || 'WhatsApp';
             const currency = document.getElementById('bkCurrency').value || 'DT';
